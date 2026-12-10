@@ -271,7 +271,7 @@ const LIBS = {
   ocr:       "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"
 };
 
-const CATEGORIAS = ["Escritório e copa","Material e equipamentos","Alimentação e reuniões","Produção de eventos","Software e assinaturas","Transporte e viagens","Marketing e mídia","Serviços","Outros"];
+const CATEGORIAS = ["Escritório e copa","Material e equipamentos","Alimentação e reuniões","Produção de eventos","Eventos internos","Software e assinaturas","Transporte e viagens","Marketing e mídia","Serviços","Outros"];
 const CAT_ESCRITORIO = "Escritório e copa";
 const CAT_RECORRENTE = ["Educação","Saúde e bem-estar","Software e assinaturas","Transporte","Serviços","Escritório","Outros"];
 const PUBLICOS = ["Coordenadores","Diretores","Equipe toda","Sede (Brasília)","Rio de Janeiro","Criação","Atendimento","Produção","Outro"];
@@ -881,6 +881,7 @@ const ROTAS = [
   {id: "inicio", nome: "Início", quem: ["admin","financeiro"]},
   {id: "notas", nome: "Notas do cartão", quem: ["admin","financeiro","portador"]},
   {id: "fechamento", nome: "Fechamento", quem: ["admin","financeiro"]},
+  {id: "pagamentos", nome: "Pagamentos", quem: ["admin","financeiro"]},
   {id: "recorrentes", nome: "Recorrentes", quem: ["admin","financeiro"]},
   {id: "uber", nome: "Uber", quem: ["admin","financeiro"]},
   {id: "verbas", nome: "Verbas de viagem", quem: ["admin","financeiro"]},
@@ -916,7 +917,7 @@ async function rota(){
     S.rotaPedida = S.rota;
     if (pedida !== S.rota) gravarHash(S.rota);
     montarTopo();
-    const pg = {inicio: pgInicio, notas: pgNotas, fechamento: pgFechamento, recorrentes: pgRecorrentes, uber: pgUber, verbas: pgVerbas, escritorio: pgEscritorio, ajustes: pgAjustes}[S.rota];
+    const pg = {inicio: pgInicio, notas: pgNotas, fechamento: pgFechamento, pagamentos: pgPagamentos, recorrentes: pgRecorrentes, uber: pgUber, verbas: pgVerbas, escritorio: pgEscritorio, ajustes: pgAjustes}[S.rota];
     await pg();
   } catch(e){ console.error(e); render(`<div class="card"><h3>Não consegui abrir esta página</h3><p class="muted">${esc(msgErro(e))}</p></div>`); }
 }
@@ -941,7 +942,7 @@ async function pgInicio(){
     for (const m of meses) {
       const c = soma(Data.lancs.filter(l => l.origem === "cartao" && l.competencia === m), "valor");
       const u = soma(uber.filter(x => x.competencia === m), "valor");
-      const e = soma(Data.lancs.filter(l => l.origem !== "cartao" && !l.recorrente_id && l.categoria === CAT_ESCRITORIO && l.competencia === m), "valor");
+      const e = soma(Data.lancs.filter(l => l.origem !== "cartao" && !l.recorrente_id && l.competencia === m), "valor");
       const rc = round2(crec.porMes[m] || 0);
       const vb = soma(verbas.filter(x => x.competencia === m), "valor");
       tot.cartao += c; tot.uber += u; tot.verbas += vb; tot.esc += e; tot.rec += rc;
@@ -949,12 +950,12 @@ async function pgInicio(){
       const fech = f ? (f.status === "enviada" ? pill("ok", "Enviado") : pill("warn", "Em conferência")) : env ? pill("ok", "Enviado sem fatura") : (m <= mesAtual() ? pill("mute", "Sem fatura") : "");
       linhas.push(`<tr><td>${cap(mesNome(m))}/${m.slice(2,4)}</td><td class="num right nowrap">${c ? brl(c) : "—"}</td><td class="num right nowrap">${u ? brl(u) : "—"}</td><td class="num right nowrap">${vb ? brl(vb) : "—"}</td><td class="num right nowrap">${e ? brl(e) : "—"}</td><td class="num right nowrap">${rc ? brl(rc) : "—"}</td><td class="num right nowrap strong">${c + u + vb + e + rc ? brl(c + u + vb + e + rc) : "—"}</td><td>${fech}</td><td class="right"><button class="link" data-action="ir" data-to="inicio" data-mes="${m}">Abrir mês</button></td></tr>`);
     }
-    const totais = meses.map(m => soma(Data.lancs.filter(l => l.competencia === m && !l.recorrente_id && (l.origem === "cartao" || l.categoria === CAT_ESCRITORIO)), "valor") + soma(uber.filter(x => x.competencia === m), "valor") + soma(verbas.filter(x => x.competencia === m), "valor") + (crec.porMes[m] || 0));
+    const totais = meses.map(m => soma(Data.lancs.filter(l => l.competencia === m && !l.recorrente_id), "valor") + soma(uber.filter(x => x.competencia === m), "valor") + soma(verbas.filter(x => x.competencia === m), "valor") + (crec.porMes[m] || 0));
     const mx = Math.max(1, ...totais);
     return render(cabecalho(cap(periodoNome()), "Quanto a Monumenta gastou no período, mês a mês.") + tiles +
       `<section class="card"><div class="card-head"><h3 class="grow">Mês a mês</h3></div>
         <div class="bars" style="margin-bottom:12px">${meses.map((m, i) => `<div class="bar ${m === mesAtual() ? "on" : ""}"><b class="num">${totais[i] ? "R$ " + (totais[i] >= 1000 ? Math.round(totais[i] / 1000) + " mil" : Math.round(totais[i])) : ""}</b><i style="height:${Math.round(totais[i] / mx * 80)}%"></i><small>${mesCurto(m)}</small></div>`).join("")}</div>
-        <div class="table-wrap"><table class="list"><thead><tr><th>Mês</th><th class="right">Cartão</th><th class="right">Uber</th><th class="right">Verbas de viagem</th><th class="right">Escritório (fora do cartão)</th><th class="right">Recorrentes</th><th class="right">Total</th><th>Fechamento</th><th></th></tr></thead>
+        <div class="table-wrap"><table class="list"><thead><tr><th>Mês</th><th class="right">Cartão</th><th class="right">Uber</th><th class="right">Verbas de viagem</th><th class="right">Pix e boleto</th><th class="right">Recorrentes</th><th class="right">Total</th><th>Fechamento</th><th></th></tr></thead>
         <tbody>${linhas.join("")}</tbody>
         <tfoot><tr><td>Total</td><td class="num right nowrap">${brl(tot.cartao)}</td><td class="num right nowrap">${brl(tot.uber)}</td><td class="num right nowrap">${brl(tot.verbas)}</td><td class="num right nowrap">${brl(tot.esc)}</td><td class="num right nowrap">${brl(tot.rec)}</td><td class="num right nowrap">${brl(tot.cartao + tot.uber + tot.verbas + tot.esc + tot.rec)}</td><td colspan="2"></td></tr></tfoot></table></div>
         <p class="muted small" style="margin:10px 0 0">Recorrentes: entra o valor pago quando o mês está registrado no histórico; sem registro, o previsto (meses passados sem registro ficam de fora). Itens pagos no cartão contam só na coluna Cartão.</p>
@@ -1053,11 +1054,11 @@ function abrirFormNF(ctx){
       data: l.data || (it && it.data) || hoje(),
       valor: l.valor != null ? valorTxt(l.valor) : (it ? valorTxt(it.valor) : ""),
       fornecedor: l.fornecedor || "",
-      categoria: l.categoria || (escrit ? CAT_ESCRITORIO : ""),
+      categoria: l.categoria || (ctx.pagamento ? "Outros" : (escrit ? CAT_ESCRITORIO : "")),
       portador: l.portador || (it && it.cartao_final && (Data.pessoas.find(p => p.cartao_final === it.cartao_final) || {}).nome) || (S.perfil && S.perfil.nome) || "",
-      pit: l.pit || "", parcelas: l.parcelas || (it && it.parcela ? it.parcela.split("/")[1] : 1), obs: l.obs || "", origem: l.origem || (escrit ? "boleto" : "cartao"), cnpj: l.cnpj || ""
+      pit: l.pit || "", parcelas: l.parcelas || (it && it.parcela ? it.parcela.split("/")[1] : 1), obs: l.obs || "", origem: l.origem || (ctx.pagamento ? "pix" : (escrit ? "boleto" : "cartao")), cnpj: l.cnpj || ""
     };
-    const titulo = ctx.lanc ? "Editar nota" : (escrit ? "Nova compra do escritório" : (it ? "Enviar nota desta compra" : "Nova nota"));
+    const titulo = ctx.lanc ? (escrit ? "Editar pagamento" : "Editar nota") : (ctx.pagamento ? "Novo pagamento (Pix ou boleto)" : (escrit ? "Nova compra do escritório" : (it ? "Enviar nota desta compra" : "Nova nota")));
     const f = ctx.file;
     const extArq = f ? (extDe(f.name) || "pdf") : (l.arquivo_nome ? extDe(l.arquivo_nome) : "pdf");
     const chip = f ? `<div class="file-chip"><span class="ic">${esc(extArq.toUpperCase().slice(0,4))}</span><div class="grow"><div class="nm">${esc(f.name)}</div><div class="muted" id="nf-leitura">${kb(f.size)}${ctx.lanc ? " · substitui o arquivo atual" : ` · <span class="spin"></span>lendo a nota…`}</div></div></div>`
@@ -1072,7 +1073,7 @@ function abrirFormNF(ctx){
           <label class="f">Valor total (R$)<input name="valor" inputmode="decimal" placeholder="0,00" value="${esc(ini.valor)}" required></label>
           <label class="f span2">Fornecedor<input name="fornecedor" list="dl-forn" value="${esc(ini.fornecedor)}" placeholder="Ex.: Kalunga" required></label>
           <label class="f">Categoria<select name="categoria">${CATEGORIAS.map(c => `<option ${c === ini.categoria ? "selected" : ""}>${c}</option>`).join("")}</select></label>
-          <label class="f">Quem comprou<select name="portador">${opcoesPessoas(ini.portador)}</select></label>
+          <label class="f">${ctx.pagamento || (l.origem && l.origem !== "cartao") ? "Quem pediu o pagamento" : "Quem comprou"}<select name="portador">${opcoesPessoas(ini.portador)}</select></label>
           <label class="f">PIT ou cliente<input name="pit" list="dl-pit" value="${esc(ini.pit)}" placeholder="Ex.: PIT 1234 · Banco do Brasil"></label>
           ${escrit ? `<label class="f">Como foi pago<select name="origem">${Object.entries(ORIGENS).map(([k, v]) => `<option value="${k}" ${k === ini.origem ? "selected" : ""}>${v}</option>`).join("")}</select></label>`
                    : `<label class="f">Parcelas<input type="number" name="parcelas" min="1" max="24" value="${esc(ini.parcelas)}"></label>`}
@@ -1500,6 +1501,34 @@ async function pgFechamentoPeriodo(){
       <thead><tr><th>Mês</th><th class="right">Notas enviadas</th><th class="right">Total da fatura</th><th class="right">Com nota</th><th class="right">Falta nota</th><th>Situação</th><th></th></tr></thead>
       <tbody>${linhas.map(l => `<tr class="${l.falta.length ? "row-bad" : ""}"><td>${cap(mesNome(l.m))}/${l.m.slice(2,4)}</td><td class="num right">${l.notas.length}</td><td class="num right nowrap">${l.f ? brl(soma(l.its, "valor")) : "—"}</td><td class="num right">${l.f ? `${l.com.length} de ${l.compras.length}` : "—"}</td><td class="num right">${l.f ? (l.falta.length ? `${l.falta.length} · ${brl(soma(l.falta, "valor"))}` : "0") : "—"}</td><td>${l.sit}</td><td class="right"><button class="link" data-action="ir" data-to="fechamento" data-mes="${l.m}">Abrir mês</button></td></tr>`).join("")}</tbody>
     </table></div></section>`);
+}
+
+/* ------------------------------- Pagamentos -------------------------------- */
+/* Tudo o que não passou pelo cartão nem é recorrente: Pix, boleto, reembolso e faturas de fornecedor. */
+async function pgPagamentos(){
+  const meses = periodoMeses(); const varios = meses.length > 1;
+  const lista = Data.lancs.filter(l => l.origem !== "cartao" && !l.recorrente_id && meses.includes(l.competencia)).sort((a, b) => (b.data || "").localeCompare(a.data || ""));
+  const total = soma(lista, "valor");
+  const porOrigem = {}; lista.forEach(l => { const k = ORIGENS[l.origem] || l.origem; porOrigem[k] = (porOrigem[k] || 0) + (Number(l.valor) || 0); });
+  const porCat = {}; lista.forEach(l => { const k = l.categoria || "Outros"; porCat[k] = (porCat[k] || 0) + (Number(l.valor) || 0); });
+  const topCat = Object.entries(porCat).sort((a, b) => b[1] - a[1]);
+  const semArquivo = lista.filter(l => !l.arquivo_path);
+  render(cabecalho("Pagamentos", `Pagamentos de ${periodoNome()} feitos fora do cartão: Pix, boleto, reembolso e notas de fornecedor. Recorrentes ficam na aba própria.`) +
+    `<div class="tiles">
+      ${tile(varios ? "No período" : "No mês", brl(total), `${lista.length} ${lista.length === 1 ? "pagamento" : "pagamentos"}`)}
+      ${tile("Por forma de pagamento", Object.keys(porOrigem).length ? Object.entries(porOrigem).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k, v]) => `${esc(k.split(" ")[0])} ${brl(v).replace(/,\d{2}$/, "")}`).join(" · ") : "—", Object.keys(porOrigem).length > 2 ? "e outras formas" : "")}
+      ${tile("Sem nota ou comprovante", String(semArquivo.length), semArquivo.length ? brl(soma(semArquivo, "valor")) : (lista.length ? "todos com arquivo" : ""), semArquivo.length ? "bad" : (lista.length ? "ok" : ""))}
+    </div>
+    <section class="card">${dropHTML("pagamento", "Arraste a nota, o boleto ou o comprovante do pagamento", "PDF, foto ou XML · pode enviar vários de uma vez", "Escolher arquivos", false, true, "application/pdf,image/*,.xml,.pdf")}</section>
+    <section class="card">
+      <div class="card-head"><div class="grow"><h3>Pagamentos de ${periodoNome()}</h3>${topCat.length ? `<div class="muted small">${topCat.slice(0, 4).map(([k, v]) => `${esc(k)}: ${brl(v)}`).join(" · ")}</div>` : ""}</div><button class="btn btn-pri" data-action="pag-novo">Adicionar pagamento</button></div>
+      <div class="table-wrap"><table class="list">
+        <thead><tr><th>Data</th><th>Para quem · descrição</th><th>Categoria</th><th>Como foi pago</th><th>PIT / cliente</th><th class="right">Valor</th><th></th></tr></thead>
+        <tbody>${lista.map(l => `<tr><td class="num nowrap">${varios ? dataBR(l.data) : dataCurta(l.data)}</td><td><div class="strong">${esc(l.fornecedor || "—")}</div>${l.obs ? `<div class="muted small">${esc(l.obs)}</div>` : ""}</td><td>${esc(l.categoria || "")}</td><td>${esc(ORIGENS[l.origem] || l.origem)}</td><td>${esc(l.pit || "")}</td><td class="num right nowrap">${brl(l.valor)}</td><td class="right row-actions">${l.arquivo_path ? `<button class="link" data-action="abrir-arquivo" data-path="${esc(l.arquivo_path)}" data-nome="${esc(l.arquivo_nome)}">Abrir</button>` : ""}<button class="link" data-action="nf-editar" data-id="${l.id}">Editar</button><button class="link danger" data-action="nf-excluir" data-id="${l.id}">Excluir</button></td></tr>`).join("") || `<tr><td colspan="7" class="empty">Nenhum pagamento fora do cartão em ${periodoNome()}.</td></tr>`}</tbody>
+        ${lista.length ? `<tfoot><tr><td colspan="5">Total</td><td class="num right nowrap">${brl(total)}</td><td></td></tr></tfoot>` : ""}
+      </table></div>
+      <p class="muted small" style="margin:12px 0 0">Não registre CPF, chave Pix ou dados bancários de pessoas: basta quem recebeu, o valor e a nota.</p>
+    </section>`);
 }
 
 /* ------------------------------ Recorrentes -------------------------------- */
@@ -2161,6 +2190,7 @@ async function sair(){
 function arquivosDe(tipo, files){
   files = [...files]; if (!files.length) return;
   if (tipo === "nf") processarFilaNF(files);
+  else if (tipo === "pagamento") processarFilaNF(files, {escritorio: true, pagamento: true});
   else if (tipo === "fatura") receberFatura(files[0]);
   else if (tipo === "uber") importarUber(files);
   else if (tipo === "verbas") importarVerbas(files);
@@ -2214,6 +2244,7 @@ document.addEventListener("click", async e => {
     }
     case "uber-relatorio": return relatorioUber();
     case "esc-novo": { const r = await abrirFormNF({escritorio: true}); if (r === "ok") await recarregar(); return; }
+    case "pag-novo": { const r = await abrirFormNF({escritorio: true, pagamento: true}); if (r === "ok") await recarregar(); return; }
     case "pessoa-nova": return abrirFormPessoa();
     case "pessoa-editar": return abrirFormPessoa(Data.pessoas.find(p => p.id === id));
     case "backup": return backup();
