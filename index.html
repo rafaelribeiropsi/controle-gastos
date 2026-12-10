@@ -605,12 +605,12 @@ function extrairCampos(texto){
     const rx = new RegExp("(?:" + rot.source + ")[ \\t]*[:\\-]?[ \\t]*([^\\n]{3,90})", "gi");
     for (const m of t.matchAll(rx)) {
       const s = m[1].split(/\s(?:CNPJ|CPF|C\.N\.P\.J|Inscri|Endere|IE\b|I\.E\.|CEP|Telefone|E-?mail)/i)[0].replace(/[:\-–]+$/, "").trim();
-      if (s.length >= 3 && !/MONUMENTA/i.test(s) && /[A-Za-zÀ-ú]{3}/.test(s) && !/^(dados|do|da|de|e)\b/i.test(s)) { out.fornecedor = s; break achar; }
+      if (s.length >= 3 && !/MONUMENTA|ESTRAT[EÉ]GIAS SOCIAIS/i.test(s) && /[A-Za-zÀ-ú]{3}/.test(s) && !/^(dados|do|da|de|e)\b/i.test(s)) { out.fornecedor = s; break achar; }
     }
   }
   if (!out.fornecedor) {
     const linhas = texto.split(/\n/).map(x => x.trim()).filter(Boolean);
-    const emp = linhas.find(l => /\b(LTDA|S\.?\/?A\.?|EIRELI|ME|EPP|COM[EÉ]RCIO|SERVI[CÇ]OS|SUPERMERCADO|DROGARIA|RESTAURANTE)\b/i.test(l) && !/MONUMENTA/i.test(l));
+    const emp = linhas.find(l => /\b(LTDA|S\.?\/?A\.?|EIRELI|ME|EPP|COM[EÉ]RCIO|SERVI[CÇ]OS|SUPERMERCADO|DROGARIA|RESTAURANTE)\b/i.test(l) && !/MONUMENTA|ESTRAT[EÉ]GIAS SOCIAIS/i.test(l));
     if (emp) out.fornecedor = emp.split(/\s(?:CNPJ|CPF)/i)[0].slice(0, 80).trim();
   }
   if (out.fornecedor) out.fornecedor = tituloFornecedor(out.fornecedor);
