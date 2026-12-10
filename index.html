@@ -422,7 +422,7 @@ async function tentar(fn, okMsg){
 }
 
 /* ------------------------------ banco ------------------------------------ */
-const TABELAS = ["gastos_pessoas","gastos_lancamentos","gastos_faturas","gastos_fatura_itens","gastos_recorrentes","gastos_uber","gastos_config"];
+const TABELAS = ["gastos_pessoas","gastos_lancamentos","gastos_faturas","gastos_fatura_itens","gastos_recorrentes","gastos_uber","gastos_verbas","gastos_config"];
 const chaveDe = t => t === "gastos_config" ? "chave" : "id";
 const limpar = r => { const o = {}; for (const k in r) if (k[0] !== "_") o[k] = r[k] === undefined ? null : r[k]; return o; };
 const casa = (r, f) => Object.entries(f||{}).every(([k, v]) => Array.isArray(v) ? v.includes(r[k]) : r[k] === v);
@@ -517,7 +517,7 @@ let DB = Remote;
 const S = {
   demo: false, user: null, perfil: null, mes: mesAtual(), periodo: "mes", rota: "inicio",
   filtroNotas: "todas", buscaNotas: "", filtroFatura: "todos", filtroPublico: "", mostrarEncerrados: false,
-  abaUber: "cliente", buscaUber: "", previewFatura: null, itensFatura: [], uberMes: []
+  abaUber: "cliente", buscaUber: "", abaVerbas: "cliente", buscaVerbas: "", previewFatura: null, itensFatura: [], uberMes: []
 };
 const Data = {
   pessoas: [], config: {}, lancs: [], recorrentes: [], faturas: [],
@@ -883,6 +883,7 @@ const ROTAS = [
   {id: "fechamento", nome: "Fechamento", quem: ["admin","financeiro"]},
   {id: "recorrentes", nome: "Recorrentes", quem: ["admin","financeiro"]},
   {id: "uber", nome: "Uber", quem: ["admin","financeiro"]},
+  {id: "verbas", nome: "Verbas de viagem", quem: ["admin","financeiro"]},
   {id: "escritorio", nome: "Escritório", quem: ["admin","financeiro"]},
   {id: "ajustes", nome: "Ajustes", quem: ["admin"]}
 ];
@@ -915,7 +916,7 @@ async function rota(){
     S.rotaPedida = S.rota;
     if (pedida !== S.rota) gravarHash(S.rota);
     montarTopo();
-    const pg = {inicio: pgInicio, notas: pgNotas, fechamento: pgFechamento, recorrentes: pgRecorrentes, uber: pgUber, escritorio: pgEscritorio, ajustes: pgAjustes}[S.rota];
+    const pg = {inicio: pgInicio, notas: pgNotas, fechamento: pgFechamento, recorrentes: pgRecorrentes, uber: pgUber, verbas: pgVerbas, escritorio: pgEscritorio, ajustes: pgAjustes}[S.rota];
     await pg();
   } catch(e){ console.error(e); render(`<div class="card"><h3>Não consegui abrir esta página</h3><p class="muted">${esc(msgErro(e))}</p></div>`); }
 }
@@ -927,6 +928,7 @@ async function pgInicio(){
   const notas = Data.lancs.filter(l => l.origem === "cartao" && meses.includes(l.competencia));
   const recs = Data.recorrentes.filter(r => r.ativo !== false); const recMes = soma(recs, "valor_mensal");
   let uber = []; try { uber = await DB.list("gastos_uber", {competencia: n > 1 ? meses : meses[0]}); } catch(e){}
+  let verbas = []; if (n > 1) { try { verbas = (await DB.list("gastos_verbas", {competencia: meses})).filter(v => v.etapa !== "Cancelada"); } catch(e){} }
   const nCorr = uber.filter(ehCorrida).length;
   const tiles = `<div class="tiles">
       ${tile("Cartão corporativo", brl(soma(notas, "valor")), `${notas.length} ${notas.length === 1 ? "nota enviada" : "notas enviadas"}`)}
@@ -934,26 +936,27 @@ async function pgInicio(){
       ${tile("Uber", brl(soma(uber, "valor")), uber.length ? `${nCorr.toLocaleString("pt-BR")} corridas` : "relatório ainda não importado")}
     </div>`;
   if (n > 1) {
-    const linhas = []; const tot = {cartao: 0, uber: 0, esc: 0, rec: 0}; const crec = custoRecorrentes(meses);
+    const linhas = []; const tot = {cartao: 0, uber: 0, verbas: 0, esc: 0, rec: 0}; const crec = custoRecorrentes(meses);
     const faturas = Data.faturas.filter(f => meses.includes(f.competencia));
     for (const m of meses) {
       const c = soma(Data.lancs.filter(l => l.origem === "cartao" && l.competencia === m), "valor");
       const u = soma(uber.filter(x => x.competencia === m), "valor");
       const e = soma(Data.lancs.filter(l => l.origem !== "cartao" && !l.recorrente_id && l.categoria === CAT_ESCRITORIO && l.competencia === m), "valor");
       const rc = round2(crec.porMes[m] || 0);
-      tot.cartao += c; tot.uber += u; tot.esc += e; tot.rec += rc;
+      const vb = soma(verbas.filter(x => x.competencia === m), "valor");
+      tot.cartao += c; tot.uber += u; tot.verbas += vb; tot.esc += e; tot.rec += rc;
       const f = faturas.find(x => x.competencia === m), env = Data.config["envio_" + m];
       const fech = f ? (f.status === "enviada" ? pill("ok", "Enviado") : pill("warn", "Em conferência")) : env ? pill("ok", "Enviado sem fatura") : (m <= mesAtual() ? pill("mute", "Sem fatura") : "");
-      linhas.push(`<tr><td>${cap(mesNome(m))}/${m.slice(2,4)}</td><td class="num right nowrap">${c ? brl(c) : "—"}</td><td class="num right nowrap">${u ? brl(u) : "—"}</td><td class="num right nowrap">${e ? brl(e) : "—"}</td><td class="num right nowrap">${rc ? brl(rc) : "—"}</td><td class="num right nowrap strong">${c + u + e + rc ? brl(c + u + e + rc) : "—"}</td><td>${fech}</td><td class="right"><button class="link" data-action="ir" data-to="inicio" data-mes="${m}">Abrir mês</button></td></tr>`);
+      linhas.push(`<tr><td>${cap(mesNome(m))}/${m.slice(2,4)}</td><td class="num right nowrap">${c ? brl(c) : "—"}</td><td class="num right nowrap">${u ? brl(u) : "—"}</td><td class="num right nowrap">${vb ? brl(vb) : "—"}</td><td class="num right nowrap">${e ? brl(e) : "—"}</td><td class="num right nowrap">${rc ? brl(rc) : "—"}</td><td class="num right nowrap strong">${c + u + vb + e + rc ? brl(c + u + vb + e + rc) : "—"}</td><td>${fech}</td><td class="right"><button class="link" data-action="ir" data-to="inicio" data-mes="${m}">Abrir mês</button></td></tr>`);
     }
-    const totais = meses.map(m => soma(Data.lancs.filter(l => l.competencia === m && !l.recorrente_id && (l.origem === "cartao" || l.categoria === CAT_ESCRITORIO)), "valor") + soma(uber.filter(x => x.competencia === m), "valor") + (crec.porMes[m] || 0));
+    const totais = meses.map(m => soma(Data.lancs.filter(l => l.competencia === m && !l.recorrente_id && (l.origem === "cartao" || l.categoria === CAT_ESCRITORIO)), "valor") + soma(uber.filter(x => x.competencia === m), "valor") + soma(verbas.filter(x => x.competencia === m), "valor") + (crec.porMes[m] || 0));
     const mx = Math.max(1, ...totais);
     return render(cabecalho(cap(periodoNome()), "Quanto a Monumenta gastou no período, mês a mês.") + tiles +
       `<section class="card"><div class="card-head"><h3 class="grow">Mês a mês</h3></div>
         <div class="bars" style="margin-bottom:12px">${meses.map((m, i) => `<div class="bar ${m === mesAtual() ? "on" : ""}"><b class="num">${totais[i] ? "R$ " + (totais[i] >= 1000 ? Math.round(totais[i] / 1000) + " mil" : Math.round(totais[i])) : ""}</b><i style="height:${Math.round(totais[i] / mx * 80)}%"></i><small>${mesCurto(m)}</small></div>`).join("")}</div>
-        <div class="table-wrap"><table class="list"><thead><tr><th>Mês</th><th class="right">Cartão</th><th class="right">Uber</th><th class="right">Escritório (fora do cartão)</th><th class="right">Recorrentes</th><th class="right">Total</th><th>Fechamento</th><th></th></tr></thead>
+        <div class="table-wrap"><table class="list"><thead><tr><th>Mês</th><th class="right">Cartão</th><th class="right">Uber</th><th class="right">Verbas de viagem</th><th class="right">Escritório (fora do cartão)</th><th class="right">Recorrentes</th><th class="right">Total</th><th>Fechamento</th><th></th></tr></thead>
         <tbody>${linhas.join("")}</tbody>
-        <tfoot><tr><td>Total</td><td class="num right nowrap">${brl(tot.cartao)}</td><td class="num right nowrap">${brl(tot.uber)}</td><td class="num right nowrap">${brl(tot.esc)}</td><td class="num right nowrap">${brl(tot.rec)}</td><td class="num right nowrap">${brl(tot.cartao + tot.uber + tot.esc + tot.rec)}</td><td colspan="2"></td></tr></tfoot></table></div>
+        <tfoot><tr><td>Total</td><td class="num right nowrap">${brl(tot.cartao)}</td><td class="num right nowrap">${brl(tot.uber)}</td><td class="num right nowrap">${brl(tot.verbas)}</td><td class="num right nowrap">${brl(tot.esc)}</td><td class="num right nowrap">${brl(tot.rec)}</td><td class="num right nowrap">${brl(tot.cartao + tot.uber + tot.verbas + tot.esc + tot.rec)}</td><td colspan="2"></td></tr></tfoot></table></div>
         <p class="muted small" style="margin:10px 0 0">Recorrentes: entra o valor pago quando o mês está registrado no histórico; sem registro, o previsto (meses passados sem registro ficam de fora). Itens pagos no cartão contam só na coluna Cartão.</p>
       </section>`);
   }
@@ -1897,6 +1900,104 @@ async function relatorioUber(){
   });
 }
 
+/* ---------------------------- Verbas de viagem ------------------------------ */
+/* Vem do export da tabela "Verbas de Alimentação" do Wrike (Monumenta RH).
+   Até mai/2026 as solicitações se chamavam "Verba de alimentação"; depois, "Verba de viagem". É o mesmo fluxo. */
+const GRUPO_BB = ["BB Seguros","BB Digital","BB Consórcios","BB Asset","Brasilcap","Brasilseg","Brasilprev"];
+function etapaVerba(s){ const n = norm(s); if (/^CANCEL|FORA DA PAUTA/.test(n)) return "Cancelada"; if (/^CONCLU|PAGAMENTO/.test(n)) return "Concluída"; return "Em aberto"; }
+function clienteVerba(c){
+  const n = norm(c);
+  if (!n) return "Sem cliente";
+  if (n === "BB PROMO") return "Banco do Brasil";
+  if (n.startsWith("PETROBRA")) return "Petrobras";
+  if (n === "BBSEGUROS" || n === "BB SEGUROS") return "BB Seguros";
+  return String(c).trim();
+}
+const pillEtapa = e => e === "Concluída" ? pill("ok", e) : e === "Cancelada" ? pill("mute", e) : pill("warn", e);
+async function importarVerbas(files){
+  files = [...files];
+  const r = await tentar(async () => {
+    const out = [];
+    for (const file of files) {
+      const rows = await lerPlanilha(file);
+      const h = acharCabecalho(rows, [/^nome$/, /^status$/, /^valor$/, /^cliente$/, /data de criacao/], 4);
+      if (h < 0) throw new Error(`Não reconheci as colunas de "${file.name}". Use o export da tabela Verbas de Alimentação do Wrike.`);
+      const cab = rows[h];
+      const c = {nome: colunaDe(cab, /^nome$/), freela: colunaDe(cab, /cliente freela/), status: colunaDe(cab, /^status$/), valor: colunaDe(cab, /^valor$/), pagto: colunaDe(cab, /data de pagamento/), pit: colunaDe(cab, /^pit$/), cliente: colunaDe(cab, /^cliente$/), criacao: colunaDe(cab, /data de criacao/), alias: colunaDe(cab, /alias/)};
+      const txt = (r, k) => c[k] >= 0 ? String(r[c[k]] ?? "").replace(/\s+/g, " ").trim() : "";
+      for (const r of rows.slice(h + 1)) {
+        const nome = txt(r, "nome"); if (!nome) continue;
+        const cr = r[c.criacao]; const data = celulaData(cr, true); if (!data) continue;
+        const marca = cr instanceof Date ? cr.toISOString() : String(cr);
+        const v = r[c.valor]; let valor = (v === "" || v == null) ? 0 : round2(typeof v === "number" ? v : parseBRL(String(v).trim().replace(/[^\d]+$/, ""))); if (isNaN(valor)) valor = 0;
+        const status = txt(r, "status");
+        out.push({id: "w" + hash(nome + "|" + marca) + hash(marca + "#" + nome), competencia: data.slice(0,7), data, nome,
+          pessoa: nome.replace(/^verba\s+(de\s+)?(viagem|alimenta\S*)\s*[-–:]\s*/i, "").trim() || txt(r, "freela"),
+          cliente: clienteVerba(txt(r, "cliente")), cliente_wrike: txt(r, "cliente"), pit: txt(r, "pit"), status, etapa: etapaVerba(status),
+          valor, data_pagamento: txt(r, "pagto"), alias: txt(r, "alias"), importado_em: new Date().toISOString()});
+      }
+    }
+    if (!out.length) throw new Error("Nenhuma solicitação encontrada no arquivo.");
+    const unicos = [...new Map(out.map(x => [x.id, x])).values()];
+    await DB.upsert("gastos_verbas", unicos);
+    const meses = [...new Set(unicos.map(x => x.competencia))].sort();
+    return {n: unicos.length, meses, abertas: unicos.filter(x => x.etapa === "Em aberto").length};
+  });
+  if (r) { toast(`${r.n.toLocaleString("pt-BR")} solicitações atualizadas (${mesCurto(r.meses[0])} a ${mesCurto(r.meses[r.meses.length - 1])}) · ${r.abertas} em aberto.`); await rota(); }
+}
+async function pgVerbas(){
+  const meses = periodoMeses(); const varios = meses.length > 1;
+  const todas = await DB.list("gastos_verbas", {competencia: varios ? meses : meses[0]});
+  const validas = todas.filter(v => v.etapa !== "Cancelada");
+  const conc = validas.filter(v => v.etapa === "Concluída"), abertas = validas.filter(v => v.etapa === "Em aberto");
+  const semValor = abertas.filter(v => !(Number(v.valor) > 0));
+  const total = soma(validas, "valor");
+  const doCliente = cl => soma(validas.filter(v => v.cliente === cl), "valor");
+  const bb = doCliente("Banco do Brasil"), pe = doCliente("Petrobras");
+  const abas = [["cliente", "Por cliente"], ...(varios ? [["meses", "Mês a mês"]] : []), ["lista", `Solicitações · ${todas.length}`]];
+  if (!abas.some(a => a[0] === S.abaVerbas)) S.abaVerbas = "cliente";
+  const aba = S.abaVerbas; const pct = v => total ? (v / total * 100).toLocaleString("pt-BR", {maximumFractionDigits: 1}) + "%" : "—";
+  let corpo = "";
+  if (!todas.length) corpo = `<div class="empty">Nenhuma solicitação de verba em ${periodoNome()} importada ainda.</div>`;
+  else if (aba === "cliente") {
+    const pc = {};
+    validas.forEach(v => { const k = v.cliente || "Sem cliente"; const o = pc[k] = pc[k] || {cliente: k, n: 0, conc: 0, aberto: 0}; o.n++; if (v.etapa === "Concluída") o.conc += Number(v.valor) || 0; else o.aberto += Number(v.valor) || 0; });
+    const ls = Object.values(pc).sort((a, b) => (b.conc + b.aberto) - (a.conc + a.aberto));
+    corpo = `<table class="list"><thead><tr><th>Cliente</th><th class="right">Solicitações</th><th class="right">Concluídas</th><th class="right">Em aberto</th><th class="right">Total</th><th class="right">%</th></tr></thead>
+      <tbody>${ls.map(o => `<tr><td class="strong">${esc(o.cliente)}${GRUPO_BB.includes(o.cliente) ? ` <span class="muted small">grupo BB</span>` : ""}</td><td class="num right">${o.n}</td><td class="num right nowrap">${brl(o.conc)}</td><td class="num right nowrap">${o.aberto ? brl(o.aberto) : "—"}</td><td class="num right nowrap strong">${brl(o.conc + o.aberto)}</td><td class="num right">${pct(o.conc + o.aberto)}</td></tr>`).join("")}</tbody>
+      <tfoot><tr><td>Total</td><td class="num right">${validas.length}</td><td class="num right nowrap">${brl(soma(conc, "valor"))}</td><td class="num right nowrap">${brl(soma(abertas, "valor"))}</td><td class="num right nowrap">${brl(total)}</td><td></td></tr></tfoot></table>
+      <p class="muted small" style="margin:12px 0 0">Banco do Brasil = cliente "BB Promo" no Wrike. O mês conta pela data de criação da solicitação. Canceladas ficam de fora dos totais.</p>`;
+  }
+  else if (aba === "meses") {
+    const ms = meses.map(m => { const vs = validas.filter(v => v.competencia === m); const t = soma(vs, "valor"), b = soma(vs.filter(v => v.cliente === "Banco do Brasil"), "valor"), p = soma(vs.filter(v => v.cliente === "Petrobras"), "valor"); return {m, n: vs.length, total: t, bb: b, pe: p, outros: round2(t - b - p)}; });
+    const mx = Math.max(1, ...ms.map(x => x.total));
+    corpo = `<div class="bars" style="margin-bottom:14px">${ms.map(x => `<div class="bar"><b class="num">${x.total ? "R$ " + Math.round(x.total / 1000) + " mil" : ""}</b><i style="height:${Math.round(x.total / mx * 80)}%"></i><small>${mesCurto(x.m)}</small></div>`).join("")}</div>
+      <table class="list"><thead><tr><th>Mês</th><th class="right">Solicitações</th><th class="right">Total</th><th class="right">Banco do Brasil</th><th class="right">Petrobras</th><th class="right">Outros clientes</th></tr></thead>
+      <tbody>${ms.map(x => `<tr><td>${cap(mesNome(x.m))}/${x.m.slice(2,4)}</td><td class="num right">${x.n}</td><td class="num right nowrap">${brl(x.total)}</td><td class="num right nowrap">${brl(x.bb)}</td><td class="num right nowrap">${brl(x.pe)}</td><td class="num right nowrap">${brl(x.outros)}</td></tr>`).join("")}</tbody>
+      <tfoot><tr><td>Total</td><td class="num right">${soma(ms, "n")}</td><td class="num right nowrap">${brl(soma(ms, "total"))}</td><td class="num right nowrap">${brl(soma(ms, "bb"))}</td><td class="num right nowrap">${brl(soma(ms, "pe"))}</td><td class="num right nowrap">${brl(soma(ms, "outros"))}</td></tr></tfoot></table>`;
+  }
+  else {
+    const q = norm(S.buscaVerbas);
+    const lista = todas.filter(v => !q || norm([v.pessoa, v.cliente, v.pit, v.status, v.alias].join(" ")).includes(q)).sort((a, b) => (b.data || "").localeCompare(a.data || ""));
+    corpo = `<input class="search" type="search" placeholder="Buscar pessoa, cliente, PIT, status…" value="${esc(S.buscaVerbas)}" data-input="busca-verbas" style="margin-bottom:10px">
+      <table class="list"><thead><tr><th>Data</th><th>Pessoa</th><th>Cliente</th><th>PIT</th><th>Situação</th><th class="right">Valor</th></tr></thead>
+      <tbody>${lista.slice(0, 600).map(v => `<tr class="${v.etapa === "Cancelada" ? "off" : ""}"><td class="num nowrap">${varios ? dataBR(v.data) : dataCurta(v.data)}</td><td>${esc(v.pessoa)}</td><td>${esc(v.cliente)}</td><td>${esc(v.pit || "—")}</td><td>${pillEtapa(v.etapa)}${v.status && v.status !== v.etapa ? `<div class="muted small">${esc(v.status)}</div>` : ""}</td><td class="num right nowrap">${Number(v.valor) > 0 ? brl(v.valor) : `<span class="muted">sem valor</span>`}</td></tr>`).join("") || `<tr><td colspan="6" class="empty">Nada com essa busca.</td></tr>`}</tbody></table>`;
+  }
+  render(cabecalho("Verbas de viagem", `Solicitações de verba de viagem do Wrike em ${periodoNome()}: quanto foi para cada cliente e o que ainda está em aberto.`) +
+    `<div class="tiles">
+      ${tile("Verbas no período", brl(total), todas.length ? `${validas.length} ${validas.length === 1 ? "solicitação" : "solicitações"}` : "export do Wrike ainda não importado")}
+      ${tile("Banco do Brasil · Petrobras", todas.length ? `R$ ${Math.round(bb).toLocaleString("pt-BR")} · R$ ${Math.round(pe).toLocaleString("pt-BR")}` : "—", todas.length ? `${pct(bb)} e ${pct(pe)} do total` : "")}
+      ${tile("Em aberto", brl(soma(abertas, "valor")), abertas.length ? `${abertas.length} ${abertas.length === 1 ? "solicitação" : "solicitações"}${semValor.length ? ` · ${semValor.length} sem valor` : ""}` : (todas.length ? "nada pendente" : ""), abertas.length ? "" : (todas.length ? "ok" : ""))}
+    </div>
+    <section class="card">
+      <div class="card-head"><div class="chips grow">${abas.map(([v, t]) => `<button class="chip ${aba === v ? "on" : ""}" data-action="aba-verbas" data-v="${v}">${t}</button>`).join("")}</div></div>
+      <div class="table-wrap">${corpo}</div>
+    </section>
+    <section class="card"><h3>Importar verbas do Wrike</h3><p class="muted">No Wrike, abra Monumenta RH › Verbas de Alimentação, clique em ••• e em "Exportar esta tabela para Excel". Arraste o arquivo aqui. Pode importar o export inteiro sempre: solicitações que já existem só têm status e valor atualizados.</p>
+      ${dropHTML("verbas", "Arraste o export do Wrike", "Excel (.xlsx) da tabela Verbas de Alimentação", "Escolher arquivo", false, false, ".xlsx,.xls,.csv")}
+    </section>`);
+}
+
 /* ------------------------------- Escritório -------------------------------- */
 async function pgEscritorio(){
   const meses = periodoMeses(); const n = meses.length; const mes = S.mes;
@@ -2062,6 +2163,7 @@ function arquivosDe(tipo, files){
   if (tipo === "nf") processarFilaNF(files);
   else if (tipo === "fatura") receberFatura(files[0]);
   else if (tipo === "uber") importarUber(files);
+  else if (tipo === "verbas") importarVerbas(files);
 }
 document.addEventListener("click", async e => {
   const drop = e.target.closest(".drop");
@@ -2083,6 +2185,7 @@ document.addEventListener("click", async e => {
     case "filtro-publico": S.filtroPublico = b.dataset.v; return rota();
     case "toggle-encerrados": S.mostrarEncerrados = !S.mostrarEncerrados; return rota();
     case "aba-uber": S.abaUber = b.dataset.v; return rota();
+    case "aba-verbas": S.abaVerbas = b.dataset.v; return rota();
     case "abrir-arquivo": return abrirArquivo(b.dataset.path, b.dataset.nome);
     case "nf-editar": { const l = Data.lancs.find(x => x.id === id); if (l) { const r = await abrirFormNF({lanc: l}); if (r === "ok") await recarregar(); } return; }
     case "nf-excluir": return excluirNF(id);
@@ -2140,7 +2243,7 @@ document.addEventListener("input", e => {
   const t = e.target; if (!t.dataset.input) return;
   clearTimeout(buscaT);
   buscaT = setTimeout(async () => {
-    if (t.dataset.input === "busca-notas") S.buscaNotas = t.value; else S.buscaUber = t.value;
+    if (t.dataset.input === "busca-notas") S.buscaNotas = t.value; else if (t.dataset.input === "busca-verbas") S.buscaVerbas = t.value; else S.buscaUber = t.value;
     const pos = t.selectionStart; await rota();
     const n = $(`[data-input="${t.dataset.input}"]`); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch(_){} }
   }, 250);
