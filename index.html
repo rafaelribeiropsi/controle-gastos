@@ -1889,7 +1889,7 @@ async function pgUber(){
   else if (aba === "inteligencia") {
     let ant = []; try { ant = await DB.list("gastos_uber", {competencia: periodoAnterior()}); } catch(e){}
     const item = c => ({pessoa: c.pessoa, email: c.email, valor: c.valor, conta: ehCorrida(c), black: /black/i.test(c.servico || "")});
-    corpo = inteligenciaHTML(corridas.map(item), ant.map(item), {unidade: "Corridas", black: true});
+    corpo = inteligenciaHTML(corridas.map(item), ant.map(item), {unidade: "Corridas", black: true, compara: anteriorCompleto(ant, 7), desde: "o Uber Empresas começa em ago/2025"});
   }
   else if (aba === "pessoas") corpo = `<table class="list"><thead><tr><th>Pessoa</th><th class="right">Corridas</th><th class="right">Total</th><th class="right">Média</th><th class="right">% em Black</th><th>Pontos de atenção</th></tr></thead><tbody>${Object.values(R.porPessoa).sort((a, b) => b.total - a.total).map(p => `<tr><td><div class="strong">${esc(p.nome)}</div>${p.email ? `<div class="muted small">${esc(p.email)}</div>` : ""}</td><td class="num right">${p.n}</td><td class="num right nowrap">${brl(p.total)}</td><td class="num right nowrap">${p.n ? brl(p.total / p.n) : "—"}</td><td class="num right">${p.total > 0 ? Math.round(p.black / p.total * 100) + "%" : "—"}</td><td>${p.alertas ? pill("warn", `${p.alertas} ${p.alertas === 1 ? "ponto" : "pontos"}`) : ""}</td></tr>`).join("")}</tbody></table>`;
   else if (aba === "meses") { const ms = meses.map(m => R.porMes[m] || {mes: m, n: 0, total: 0, bb: 0, pe: 0, sem: 0}); const mx = Math.max(1, ...ms.map(m => m.total));
@@ -2011,8 +2011,19 @@ function variacao(atual, ant){
   const d = (atual - ant) / ant * 100; const t = `${d >= 0 ? "+" : "−"}${Math.abs(Math.round(d))}%`;
   return Math.abs(d) < 10 ? `<span class="muted num">${t}</span>` : pill(d > 0 ? "warn" : "ok", t);
 }
+/* O período anterior só serve de comparação se os dados importados cobrem todos os meses dele
+   (o Uber, por exemplo, só tem corridas a partir de ago/2025). diaMax: o 1º mês precisa ter registro até esse dia.
+   minFrac: fração mínima de meses com registro (verbas podem ter um mês sem nenhuma solicitação). */
+function anteriorCompleto(regs, diaMax, minFrac = 1){
+  const ms = periodoAnterior(); const tem = new Set(regs.map(r => r.competencia));
+  if (ms.filter(m => tem.has(m)).length < ms.length * minFrac) return false;
+  if (diaMax) { const ds = regs.filter(r => r.competencia === ms[0] && r.data).map(r => r.data).sort(); if (!ds.length || +ds[0].slice(8,10) > diaMax) return false; }
+  return true;
+}
 function inteligenciaHTML(itens, anteriores, o){
-  const A = agregarUso(itens), B = agregarUso(anteriores);
+  const cmp = o.compara !== false;
+  const A = agregarUso(itens), B = agregarUso(cmp ? anteriores : []);
+  const vr = (a, b) => cmp ? variacao(a, b) : `<span class="muted">—</span>`;
   if (!A.total) return `<div class="empty">Sem dados em ${periodoNome()}.</div>`;
   const eqs = Object.values(A.E).sort((a, b) => (a.equipe === SEM_EQUIPE) - (b.equipe === SEM_EQUIPE) || b.total - a.total);
   const pes = Object.values(A.P).sort((a, b) => b.total - a.total);
@@ -2020,7 +2031,7 @@ function inteligenciaHTML(itens, anteriores, o){
   const top10 = soma(pes.slice(0, 10), "total");
   const semEq = A.E[SEM_EQUIPE];
   const eqTop = eqs.find(e => e.equipe !== SEM_EQUIPE);
-  const alta = eqs.filter(e => e.equipe !== SEM_EQUIPE && B.E[e.equipe]).map(e => ({e, d: e.total - B.E[e.equipe].total})).sort((a, b) => b.d - a.d)[0];
+  const alta = cmp && eqs.filter(e => e.equipe !== SEM_EQUIPE && B.E[e.equipe]).map(e => ({e, d: e.total - B.E[e.equipe].total})).sort((a, b) => b.d - a.d)[0];
   const insights = [
     eqTop ? `<b>${esc(eqTop.equipe)}</b> é a equipe que mais usou: ${brl(eqTop.total)} (${pct(eqTop.total)} do total), com ${eqTop.pessoas} ${eqTop.pessoas === 1 ? "pessoa" : "pessoas"}.` : "",
     `As 10 pessoas que mais usaram somam ${brl(top10)}, ou ${pct(top10)} do total. A primeira é <b>${esc(pes[0].nome)}</b>, com ${brl(pes[0].total)}.`,
@@ -2029,8 +2040,8 @@ function inteligenciaHTML(itens, anteriores, o){
   ].filter(Boolean);
   const mx = Math.max(1, ...eqs.map(e => e.total));
   const barras = eqs.slice(0, 12).map(e => `<div style="display:grid;grid-template-columns:minmax(120px,210px) 1fr auto;gap:10px;align-items:center;margin:7px 0"><span class="small ${e.equipe === SEM_EQUIPE ? "muted" : "strong"}">${esc(e.equipe)}</span><span style="background:var(--hover);border-radius:6px;height:12px;overflow:hidden"><i style="display:block;height:100%;width:${Math.max(1, Math.round(e.total / mx * 100))}%;background:${e.equipe === SEM_EQUIPE ? "var(--line-strong)" : "var(--accent)"}"></i></span><span class="num small nowrap">${brl(e.total)} · ${pct(e.total)}</span></div>`).join("");
-  const tEq = `<table class="list"><thead><tr><th>Equipe</th><th class="right">Pessoas</th><th class="right">${o.unidade}</th><th class="right">Total</th><th class="right">%</th><th class="right">Por pessoa</th><th class="right">vs período anterior</th></tr></thead><tbody>${eqs.map(e => `<tr class="${e.equipe === SEM_EQUIPE ? "off" : ""}"><td class="strong">${esc(e.equipe)}</td><td class="num right">${e.pessoas}</td><td class="num right">${e.n.toLocaleString("pt-BR")}</td><td class="num right nowrap">${brl(e.total)}</td><td class="num right">${pct(e.total)}</td><td class="num right nowrap">${brl(e.total / e.pessoas)}</td><td class="right">${variacao(e.total, B.E[e.equipe] ? B.E[e.equipe].total : 0)}</td></tr>`).join("")}</tbody></table>`;
-  const tPe = `<table class="list"><thead><tr><th>#</th><th>Pessoa</th><th>Equipe</th><th class="right">${o.unidade}</th><th class="right">Total</th><th class="right">%</th>${o.black ? `<th class="right">% em Black</th>` : ""}<th class="right">vs período anterior</th></tr></thead><tbody>${pes.slice(0, 25).map((p, i) => `<tr><td class="num muted">${i + 1}</td><td class="strong">${esc(p.nome)}</td><td>${p.equipe === SEM_EQUIPE ? `<span class="muted">—</span>` : esc(p.equipe)}</td><td class="num right">${p.n}</td><td class="num right nowrap">${brl(p.total)}</td><td class="num right">${pct(p.total)}</td>${o.black ? `<td class="num right">${p.total > 0 ? Math.round(p.black / p.total * 100) + "%" : "—"}</td>` : ""}<td class="right">${variacao(p.total, B.P[p.k] ? B.P[p.k].total : 0)}</td></tr>`).join("")}</tbody></table>${pes.length > 25 ? `<p class="muted small" style="margin:8px 0 0">Mostrando as 25 pessoas que mais usaram, de ${pes.length}.</p>` : ""}`;
+  const tEq = `<table class="list"><thead><tr><th>Equipe</th><th class="right">Pessoas</th><th class="right">${o.unidade}</th><th class="right">Total</th><th class="right">%</th><th class="right">Por pessoa</th><th class="right">vs período anterior</th></tr></thead><tbody>${eqs.map(e => `<tr class="${e.equipe === SEM_EQUIPE ? "off" : ""}"><td class="strong">${esc(e.equipe)}</td><td class="num right">${e.pessoas}</td><td class="num right">${e.n.toLocaleString("pt-BR")}</td><td class="num right nowrap">${brl(e.total)}</td><td class="num right">${pct(e.total)}</td><td class="num right nowrap">${brl(e.total / e.pessoas)}</td><td class="right">${vr(e.total, B.E[e.equipe] ? B.E[e.equipe].total : 0)}</td></tr>`).join("")}</tbody></table>`;
+  const tPe = `<table class="list"><thead><tr><th>#</th><th>Pessoa</th><th>Equipe</th><th class="right">${o.unidade}</th><th class="right">Total</th><th class="right">%</th>${o.black ? `<th class="right">% em Black</th>` : ""}<th class="right">vs período anterior</th></tr></thead><tbody>${pes.slice(0, 25).map((p, i) => `<tr><td class="num muted">${i + 1}</td><td class="strong">${esc(p.nome)}</td><td>${p.equipe === SEM_EQUIPE ? `<span class="muted">—</span>` : esc(p.equipe)}</td><td class="num right">${p.n}</td><td class="num right nowrap">${brl(p.total)}</td><td class="num right">${pct(p.total)}</td>${o.black ? `<td class="num right">${p.total > 0 ? Math.round(p.black / p.total * 100) + "%" : "—"}</td>` : ""}<td class="right">${vr(p.total, B.P[p.k] ? B.P[p.k].total : 0)}</td></tr>`).join("")}</tbody></table>${pes.length > 25 ? `<p class="muted small" style="margin:8px 0 0">Mostrando as 25 pessoas que mais usaram, de ${pes.length}.</p>` : ""}`;
   const semLista = pes.filter(p => p.equipe === SEM_EQUIPE);
   const opcoes = [...new Set(Data.equipes.map(e => e.equipe))].sort((a, b) => a.localeCompare(b)).concat(["Freela / terceiro", "Ex-colaborador"]);
   const tSem = semLista.length ? `<details style="margin-top:16px"><summary class="link" style="cursor:pointer">Pessoas sem equipe identificada · ${semLista.length}</summary>
@@ -2040,7 +2051,7 @@ function inteligenciaHTML(itens, anteriores, o){
     <h3 style="margin:4px 0 6px">Equipes</h3>${barras}
     <div style="margin-top:14px">${tEq}</div>
     <h3 style="margin:24px 0 8px">Pessoas que mais usaram</h3>${tPe}${tSem}
-    <p class="muted small" style="margin:14px 0 0">A equipe vem da base de colaboradores importada em Ajustes, pelo nome da pessoa. "vs período anterior" compara com ${periodoMeses().length === 1 ? "o mês anterior" : "o período anterior de mesmo tamanho"}.</p>`;
+    <p class="muted small" style="margin:14px 0 0">A equipe vem da base de colaboradores importada em Ajustes, pelo nome da pessoa. ${cmp ? `"vs período anterior" compara com ${periodoMeses().length === 1 ? "o mês anterior" : "o período anterior de mesmo tamanho"}.` : `Sem comparação com o período anterior: os dados importados não cobrem esse período inteiro${o.desde ? ` (${o.desde})` : ""}.`}</p>`;
 }
 
 /* ---------------------------- Verbas de viagem ------------------------------ */
@@ -2114,7 +2125,7 @@ async function pgVerbas(){
   else if (aba === "inteligencia") {
     let ant = []; try { ant = (await DB.list("gastos_verbas", {competencia: periodoAnterior()})).filter(v => v.etapa !== "Cancelada"); } catch(e){}
     const item = v => ({pessoa: v.pessoa, email: "", valor: v.valor, conta: true});
-    corpo = inteligenciaHTML(validas.map(item), ant.map(item), {unidade: "Solicitações"});
+    corpo = inteligenciaHTML(validas.map(item), ant.map(item), {unidade: "Solicitações", compara: anteriorCompleto(ant, 0, 0.75)});
   }
   else if (aba === "meses") {
     const ms = meses.map(m => { const vs = validas.filter(v => v.competencia === m); const t = soma(vs, "valor"), b = soma(vs.filter(v => v.cliente === "Banco do Brasil"), "valor"), p = soma(vs.filter(v => v.cliente === "Petrobras"), "valor"); return {m, n: vs.length, total: t, bb: b, pe: p, outros: round2(t - b - p)}; });
