@@ -422,7 +422,7 @@ async function tentar(fn, okMsg){
 }
 
 /* ------------------------------ banco ------------------------------------ */
-const TABELAS = ["gastos_pessoas","gastos_lancamentos","gastos_faturas","gastos_fatura_itens","gastos_recorrentes","gastos_uber","gastos_verbas","gastos_config"];
+const TABELAS = ["gastos_pessoas","gastos_lancamentos","gastos_faturas","gastos_fatura_itens","gastos_recorrentes","gastos_uber","gastos_verbas","gastos_equipes","gastos_config"];
 const chaveDe = t => t === "gastos_config" ? "chave" : "id";
 const limpar = r => { const o = {}; for (const k in r) if (k[0] !== "_") o[k] = r[k] === undefined ? null : r[k]; return o; };
 const casa = (r, f) => Object.entries(f||{}).every(([k, v]) => Array.isArray(v) ? v.includes(r[k]) : r[k] === v);
@@ -520,12 +520,14 @@ const S = {
   abaUber: "cliente", buscaUber: "", abaVerbas: "cliente", buscaVerbas: "", previewFatura: null, itensFatura: [], uberMes: []
 };
 const Data = {
-  pessoas: [], config: {}, lancs: [], recorrentes: [], faturas: [],
+  pessoas: [], config: {}, lancs: [], recorrentes: [], faturas: [], equipes: [],
   async carregar(){
     const [p, c, l, r, f] = await Promise.all(["gastos_pessoas","gastos_config","gastos_lancamentos","gastos_recorrentes","gastos_faturas"].map(t => DB.list(t)));
     this.pessoas = p.sort((a, b) => (a.nome||"").localeCompare(b.nome||""));
     this.config = Object.fromEntries(c.map(x => [x.chave, x.valor]));
     this.lancs = l; this.recorrentes = r; this.faturas = f;
+    try { this.equipes = await DB.list("gastos_equipes"); } catch(e){ this.equipes = []; }
+    limparCacheEquipes();
     preencherListas();
   }
 };
@@ -1870,7 +1872,7 @@ async function pgUber(){
   const semPit = R.viagens.filter(c => !c.pit);
   const al = alertasUber(corridas);
   al.forEach(a => { const p = R.porPessoa[a.c.pessoa]; if (p) p.alertas++; });
-  const abas = [["cliente","Por cliente"],["pessoas","Por pessoa"],...(varios ? [["meses","Mês a mês"]] : []),["pit","Por código de despesa"],["alertas",`Pontos de atenção · ${al.length}`],["corridas","Todas as corridas"]];
+  const abas = [["cliente","Por cliente"],["inteligencia","Equipes e pessoas"],["pessoas","Por pessoa"],...(varios ? [["meses","Mês a mês"]] : []),["pit","Por código de despesa"],["alertas",`Pontos de atenção · ${al.length}`],["corridas","Todas as corridas"]];
   if (!abas.some(a => a[0] === S.abaUber)) S.abaUber = "cliente";
   const aba = S.abaUber; const pct = v => total ? (v / total * 100).toLocaleString("pt-BR", {maximumFractionDigits: 1}) + "%" : "—";
   let corpo = "";
@@ -1883,6 +1885,11 @@ async function pgUber(){
       <tfoot><tr><td>Total</td><td class="num right">${R.viagens.length.toLocaleString("pt-BR")}</td><td class="num right nowrap">${brl(total)}</td><td colspan="4"></td></tr></tfoot></table>
       <p class="muted small" style="margin:14px 0 6px">O cliente sai do código de despesa que a equipe digita no Uber. Códigos como PE-, BS-, TP- e SR- dizem o cliente com certeza; quando só há o nome do projeto, a ferramenta deduz pelo projeto. Confira abaixo os códigos deduzidos e os sem cliente.</p>
       ${cods.length ? `<details><summary class="link" style="cursor:pointer">Códigos para conferir · ${cods.length}</summary><table class="list" style="margin-top:8px"><thead><tr><th>Código digitado</th><th>Cliente atribuído</th><th>Como</th><th class="right">Corridas</th><th class="right">Valor</th></tr></thead><tbody>${cods.slice(0, 150).map(x => `<tr><td>${esc(x.pit)}</td><td>${esc(x.cliente)}</td><td class="muted">${esc(x.base)}</td><td class="num right">${x.n}</td><td class="num right nowrap">${brl(x.total)}</td></tr>`).join("")}</tbody></table>${cods.length > 150 ? `<p class="muted small">Mostrando os 150 maiores. A lista completa está no relatório (.xlsx).</p>` : ""}</details>` : ""}`;
+  }
+  else if (aba === "inteligencia") {
+    let ant = []; try { ant = await DB.list("gastos_uber", {competencia: periodoAnterior()}); } catch(e){}
+    const item = c => ({pessoa: c.pessoa, email: c.email, valor: c.valor, conta: ehCorrida(c), black: /black/i.test(c.servico || "")});
+    corpo = inteligenciaHTML(corridas.map(item), ant.map(item), {unidade: "Corridas", black: true});
   }
   else if (aba === "pessoas") corpo = `<table class="list"><thead><tr><th>Pessoa</th><th class="right">Corridas</th><th class="right">Total</th><th class="right">Média</th><th class="right">% em Black</th><th>Pontos de atenção</th></tr></thead><tbody>${Object.values(R.porPessoa).sort((a, b) => b.total - a.total).map(p => `<tr><td><div class="strong">${esc(p.nome)}</div>${p.email ? `<div class="muted small">${esc(p.email)}</div>` : ""}</td><td class="num right">${p.n}</td><td class="num right nowrap">${brl(p.total)}</td><td class="num right nowrap">${p.n ? brl(p.total / p.n) : "—"}</td><td class="num right">${p.total > 0 ? Math.round(p.black / p.total * 100) + "%" : "—"}</td><td>${p.alertas ? pill("warn", `${p.alertas} ${p.alertas === 1 ? "ponto" : "pontos"}`) : ""}</td></tr>`).join("")}</tbody></table>`;
   else if (aba === "meses") { const ms = meses.map(m => R.porMes[m] || {mes: m, n: 0, total: 0, bb: 0, pe: 0, sem: 0}); const mx = Math.max(1, ...ms.map(m => m.total));
@@ -1927,6 +1934,113 @@ async function relatorioUber(){
     add("Corridas", [["Data", "Hora", "Pessoa", "Serviço", "Tipo", "Cidade", "Código de despesa", "Cliente", "Valor (R$)"], ...cs.map(c => [dataBR(c.data), c.hora, c.pessoa, c.servico, c.tipo, c.cidade, c.pit, clienteUber(c.pit)[0], c.valor])]);
     X.writeFile(wb, `Uber_Monumenta_${periodoArquivo()}.xlsx`);
   });
+}
+
+/* --------------------- Inteligência: equipes e pessoas --------------------- */
+const NOME_EQUIPE = {"Criacao": "Criação", "Conteudo Revisao": "Conteúdo e Revisão", "Gestao Projetos": "Gestão de Projetos", "Estr Planejamento": "Estratégia e Planejamento", "Administrativo RH": "Administrativo e RH", "Direcao": "Direção", "Funcef Atendimento": "FUNCEF"};
+const SEM_EQUIPE = "Sem equipe identificada";
+const PARTICULAS = new Set(["DE", "DA", "DO", "DAS", "DOS", "E"]);
+const toksNome = s => norm(s).split(" ").filter(t => t && !PARTICULAS.has(t));
+let idxEquipes = null; const cacheEquipe = new Map();
+function limparCacheEquipes(){ idxEquipes = null; cacheEquipe.clear(); }
+function equipeDe(nome, email){
+  const k = norm(nome || email); if (!k) return null;
+  const man = (Data.config.equipe_manual || {})[k];
+  if (man) return {equipe: man, via: "manual"};
+  if (cacheEquipe.has(k)) return cacheEquipe.get(k);
+  if (!idxEquipes) idxEquipes = Data.equipes.map(e => ({e, t: toksNome(e.nome)}));
+  const tenta = t => {
+    if (!t.length) return null;
+    let c = idxEquipes.filter(x => x.t[0] === t[0]);
+    if (t.length > 1) { const resto = t.slice(1); const todos = c.filter(x => resto.every(w => x.t.includes(w))); c = todos.length ? todos : c.filter(x => x.t.includes(t[t.length - 1])); }
+    const eqs = [...new Set(c.map(x => x.e.equipe))];
+    return c.length && eqs.length === 1 ? {equipe: eqs[0], pessoa: c.length === 1 ? c[0].e.nome : null, via: "base"} : null;
+  };
+  let r = tenta(toksNome(nome));
+  if (!r && email) r = tenta(toksNome(String(email).split("@")[0].replace(/[._-]+/g, " ")));
+  cacheEquipe.set(k, r); return r;
+}
+async function indicarEquipe(nome, equipe){
+  if (!equipe) return;
+  const m = {...(Data.config.equipe_manual || {})}; m[norm(nome)] = equipe;
+  await tentar(() => salvarConfig("equipe_manual", m), `${primeiroNome(nome)} ficou em ${equipe}.`);
+  limparCacheEquipes(); await rota();
+}
+async function importarEquipes(file){
+  const r = await tentar(async () => {
+    await libs.xlsx(); const wb = window.XLSX.read(await file.arrayBuffer(), {type: "array"});
+    const out = new Map();
+    for (const aba of wb.SheetNames) {
+      if (/^resumo$/i.test(aba.trim())) continue;
+      const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[aba], {header: 1, raw: true, defval: ""});
+      let c = null;
+      for (const linha of rows) {
+        const cel = linha.map(x => String(x ?? "").trim()); const low = cel.map(x => semAcento(x).toLowerCase());
+        if (low.includes("nome") && (low.includes("setor") || low.includes("subsetor"))) { c = {nome: low.indexOf("nome"), sub: low.indexOf("subsetor"), setor: low.indexOf("setor")}; continue; }
+        if (!c || !cel[c.nome] || cel.every((x, i) => i === c.nome || !x)) continue;
+        const nome = cel[c.nome]; const k = norm(nome); if (!k || out.has(k)) continue;
+        out.set(k, {id: "e" + hash(k), nome, equipe: NOME_EQUIPE[aba.trim()] || aba.trim(), area: c.setor >= 0 ? cap(cel[c.setor].toLowerCase()) : "", subsetor: c.sub >= 0 ? cel[c.sub] : "", importado_em: new Date().toISOString()});
+      }
+    }
+    if (!out.size) throw new Error("Não encontrei pessoas nessa planilha. Ela precisa ter uma aba por equipe, com as colunas Nome e Setor.");
+    await DB.upsert("gastos_equipes", [...out.values()]);
+    return {n: out.size, eq: new Set([...out.values()].map(x => x.equipe)).size};
+  });
+  if (r) { toast(`${r.n} pessoas em ${r.eq} equipes importadas.`); await recarregar(); }
+}
+function agregarUso(itens){
+  const R = {};
+  for (const i of itens) {
+    const k = norm(i.pessoa || i.email) || "SEM NOME";
+    const r = R[k] = R[k] || {nome: i.pessoa || i.email || "Sem nome", email: i.email || "", total: 0, n: 0, black: 0};
+    r.total += Number(i.valor) || 0; if (i.conta) r.n++; if (i.black) r.black += Number(i.valor) || 0;
+  }
+  /* a mesma pessoa pode aparecer com grafias diferentes: quando a base de equipes reconhece, junta pelo nome da base */
+  const P = {}, E = {};
+  for (const r of Object.values(R)) {
+    const eq = equipeDe(r.nome, r.email);
+    const k = eq && eq.pessoa ? norm(eq.pessoa) : norm(r.nome || r.email);
+    const p = P[k] = P[k] || {k, nome: eq && eq.pessoa ? eq.pessoa : r.nome, nomeOriginal: r.nome, email: r.email, equipe: eq ? eq.equipe : SEM_EQUIPE, total: 0, n: 0, black: 0};
+    p.total += r.total; p.n += r.n; p.black += r.black;
+  }
+  for (const p of Object.values(P)) { const e = E[p.equipe] = E[p.equipe] || {equipe: p.equipe, total: 0, n: 0, pessoas: 0}; e.total += p.total; e.n += p.n; e.pessoas++; }
+  return {P, E, total: soma(Object.values(P), "total")};
+}
+function variacao(atual, ant){
+  if (!ant) return atual ? pill("info", "novo") : "—";
+  const d = (atual - ant) / ant * 100; const t = `${d >= 0 ? "+" : "−"}${Math.abs(Math.round(d))}%`;
+  return Math.abs(d) < 10 ? `<span class="muted num">${t}</span>` : pill(d > 0 ? "warn" : "ok", t);
+}
+function inteligenciaHTML(itens, anteriores, o){
+  const A = agregarUso(itens), B = agregarUso(anteriores);
+  if (!A.total) return `<div class="empty">Sem dados em ${periodoNome()}.</div>`;
+  const eqs = Object.values(A.E).sort((a, b) => (a.equipe === SEM_EQUIPE) - (b.equipe === SEM_EQUIPE) || b.total - a.total);
+  const pes = Object.values(A.P).sort((a, b) => b.total - a.total);
+  const pct = v => (v / A.total * 100).toLocaleString("pt-BR", {maximumFractionDigits: 1}) + "%";
+  const top10 = soma(pes.slice(0, 10), "total");
+  const semEq = A.E[SEM_EQUIPE];
+  const eqTop = eqs.find(e => e.equipe !== SEM_EQUIPE);
+  const alta = eqs.filter(e => e.equipe !== SEM_EQUIPE && B.E[e.equipe]).map(e => ({e, d: e.total - B.E[e.equipe].total})).sort((a, b) => b.d - a.d)[0];
+  const insights = [
+    eqTop ? `<b>${esc(eqTop.equipe)}</b> é a equipe que mais usou: ${brl(eqTop.total)} (${pct(eqTop.total)} do total), com ${eqTop.pessoas} ${eqTop.pessoas === 1 ? "pessoa" : "pessoas"}.` : "",
+    `As 10 pessoas que mais usaram somam ${brl(top10)}, ou ${pct(top10)} do total. A primeira é <b>${esc(pes[0].nome)}</b>, com ${brl(pes[0].total)}.`,
+    alta && alta.d > 0 ? `Maior alta em relação ao período anterior: <b>${esc(alta.e.equipe)}</b>, mais ${brl(alta.d)}.` : "",
+    semEq ? `${semEq.pessoas} ${semEq.pessoas === 1 ? "pessoa está" : "pessoas estão"} sem equipe identificada (${brl(semEq.total)}, ${pct(semEq.total)}). Dá para indicar a equipe no fim desta página.` : ""
+  ].filter(Boolean);
+  const mx = Math.max(1, ...eqs.map(e => e.total));
+  const barras = eqs.slice(0, 12).map(e => `<div style="display:grid;grid-template-columns:minmax(120px,210px) 1fr auto;gap:10px;align-items:center;margin:7px 0"><span class="small ${e.equipe === SEM_EQUIPE ? "muted" : "strong"}">${esc(e.equipe)}</span><span style="background:var(--hover);border-radius:6px;height:12px;overflow:hidden"><i style="display:block;height:100%;width:${Math.max(1, Math.round(e.total / mx * 100))}%;background:${e.equipe === SEM_EQUIPE ? "var(--line-strong)" : "var(--accent)"}"></i></span><span class="num small nowrap">${brl(e.total)} · ${pct(e.total)}</span></div>`).join("");
+  const tEq = `<table class="list"><thead><tr><th>Equipe</th><th class="right">Pessoas</th><th class="right">${o.unidade}</th><th class="right">Total</th><th class="right">%</th><th class="right">Por pessoa</th><th class="right">vs período anterior</th></tr></thead><tbody>${eqs.map(e => `<tr class="${e.equipe === SEM_EQUIPE ? "off" : ""}"><td class="strong">${esc(e.equipe)}</td><td class="num right">${e.pessoas}</td><td class="num right">${e.n.toLocaleString("pt-BR")}</td><td class="num right nowrap">${brl(e.total)}</td><td class="num right">${pct(e.total)}</td><td class="num right nowrap">${brl(e.total / e.pessoas)}</td><td class="right">${variacao(e.total, B.E[e.equipe] ? B.E[e.equipe].total : 0)}</td></tr>`).join("")}</tbody></table>`;
+  const tPe = `<table class="list"><thead><tr><th>#</th><th>Pessoa</th><th>Equipe</th><th class="right">${o.unidade}</th><th class="right">Total</th><th class="right">%</th>${o.black ? `<th class="right">% em Black</th>` : ""}<th class="right">vs período anterior</th></tr></thead><tbody>${pes.slice(0, 25).map((p, i) => `<tr><td class="num muted">${i + 1}</td><td class="strong">${esc(p.nome)}</td><td>${p.equipe === SEM_EQUIPE ? `<span class="muted">—</span>` : esc(p.equipe)}</td><td class="num right">${p.n}</td><td class="num right nowrap">${brl(p.total)}</td><td class="num right">${pct(p.total)}</td>${o.black ? `<td class="num right">${p.total > 0 ? Math.round(p.black / p.total * 100) + "%" : "—"}</td>` : ""}<td class="right">${variacao(p.total, B.P[p.k] ? B.P[p.k].total : 0)}</td></tr>`).join("")}</tbody></table>${pes.length > 25 ? `<p class="muted small" style="margin:8px 0 0">Mostrando as 25 pessoas que mais usaram, de ${pes.length}.</p>` : ""}`;
+  const semLista = pes.filter(p => p.equipe === SEM_EQUIPE);
+  const opcoes = [...new Set(Data.equipes.map(e => e.equipe))].sort((a, b) => a.localeCompare(b)).concat(["Freela / terceiro", "Ex-colaborador"]);
+  const tSem = semLista.length ? `<details style="margin-top:16px"><summary class="link" style="cursor:pointer">Pessoas sem equipe identificada · ${semLista.length}</summary>
+    ${Data.equipes.length ? "" : `<div class="note warn" style="margin:10px 0 0">A base de equipes ainda não foi importada. Em Ajustes, envie a planilha de colaboradores por cliente e área.</div>`}
+    <table class="list" style="margin-top:8px"><thead><tr><th>Pessoa</th><th class="right">Total</th><th>Equipe</th></tr></thead><tbody>${semLista.slice(0, 100).map(p => `<tr><td>${esc(p.nome)}${p.email ? `<div class="muted small">${esc(p.email)}</div>` : ""}</td><td class="num right nowrap">${brl(p.total)}</td><td>${ehAdmin() ? `<select data-change="equipe-manual" data-nome="${esc(p.nomeOriginal)}" aria-label="Equipe de ${esc(p.nome)}"><option value="">Indicar equipe…</option>${opcoes.map(x => `<option>${esc(x)}</option>`).join("")}</select>` : ""}</td></tr>`).join("")}</tbody></table></details>` : "";
+  return `<ul style="margin:0 0 16px;padding-left:18px">${insights.map(x => `<li style="margin:5px 0">${x}</li>`).join("")}</ul>
+    <h3 style="margin:4px 0 6px">Equipes</h3>${barras}
+    <div style="margin-top:14px">${tEq}</div>
+    <h3 style="margin:24px 0 8px">Pessoas que mais usaram</h3>${tPe}${tSem}
+    <p class="muted small" style="margin:14px 0 0">A equipe vem da base de colaboradores importada em Ajustes, pelo nome da pessoa. "vs período anterior" compara com ${periodoMeses().length === 1 ? "o mês anterior" : "o período anterior de mesmo tamanho"}.</p>`;
 }
 
 /* ---------------------------- Verbas de viagem ------------------------------ */
@@ -1983,7 +2097,7 @@ async function pgVerbas(){
   const total = soma(validas, "valor");
   const doCliente = cl => soma(validas.filter(v => v.cliente === cl), "valor");
   const bb = doCliente("Banco do Brasil"), pe = doCliente("Petrobras");
-  const abas = [["cliente", "Por cliente"], ...(varios ? [["meses", "Mês a mês"]] : []), ["lista", `Solicitações · ${todas.length}`]];
+  const abas = [["cliente", "Por cliente"], ["inteligencia", "Equipes e pessoas"], ...(varios ? [["meses", "Mês a mês"]] : []), ["lista", `Solicitações · ${todas.length}`]];
   if (!abas.some(a => a[0] === S.abaVerbas)) S.abaVerbas = "cliente";
   const aba = S.abaVerbas; const pct = v => total ? (v / total * 100).toLocaleString("pt-BR", {maximumFractionDigits: 1}) + "%" : "—";
   let corpo = "";
@@ -1996,6 +2110,11 @@ async function pgVerbas(){
       <tbody>${ls.map(o => `<tr><td class="strong">${esc(o.cliente)}${GRUPO_BB.includes(o.cliente) ? ` <span class="muted small">grupo BB</span>` : ""}</td><td class="num right">${o.n}</td><td class="num right nowrap">${brl(o.conc)}</td><td class="num right nowrap">${o.aberto ? brl(o.aberto) : "—"}</td><td class="num right nowrap strong">${brl(o.conc + o.aberto)}</td><td class="num right">${pct(o.conc + o.aberto)}</td></tr>`).join("")}</tbody>
       <tfoot><tr><td>Total</td><td class="num right">${validas.length}</td><td class="num right nowrap">${brl(soma(conc, "valor"))}</td><td class="num right nowrap">${brl(soma(abertas, "valor"))}</td><td class="num right nowrap">${brl(total)}</td><td></td></tr></tfoot></table>
       <p class="muted small" style="margin:12px 0 0">Banco do Brasil = cliente "BB Promo" no Wrike. O mês conta pela data de criação da solicitação. Canceladas ficam de fora dos totais.</p>`;
+  }
+  else if (aba === "inteligencia") {
+    let ant = []; try { ant = (await DB.list("gastos_verbas", {competencia: periodoAnterior()})).filter(v => v.etapa !== "Cancelada"); } catch(e){}
+    const item = v => ({pessoa: v.pessoa, email: "", valor: v.valor, conta: true});
+    corpo = inteligenciaHTML(validas.map(item), ant.map(item), {unidade: "Solicitações"});
   }
   else if (aba === "meses") {
     const ms = meses.map(m => { const vs = validas.filter(v => v.competencia === m); const t = soma(vs, "valor"), b = soma(vs.filter(v => v.cliente === "Banco do Brasil"), "valor"), p = soma(vs.filter(v => v.cliente === "Petrobras"), "valor"); return {m, n: vs.length, total: t, bb: b, pe: p, outros: round2(t - b - p)}; });
@@ -2084,6 +2203,10 @@ async function pgAjustes(){
       <div class="table-wrap"><table class="list"><thead><tr><th>Nome</th><th>E-mail de login</th><th>Papel</th><th>Final do cartão</th><th></th></tr></thead>
       <tbody>${pessoas.map(p => `<tr class="${p.ativo === false ? "off" : ""}"><td class="strong">${esc(p.nome)}</td><td>${esc(p.email || "")}</td><td>${esc(PAPEIS[p.papel] || p.papel)}</td><td class="num">${esc(p.cartao_final || "—")}</td><td class="right row-actions"><button class="link" data-action="pessoa-editar" data-id="${p.id}">Editar</button></td></tr>`).join("") || `<tr><td colspan="5" class="empty">Ninguém cadastrado.</td></tr>`}</tbody></table></div>
       ${S.demo ? "" : `<div class="note" style="margin:14px 0 0"><b>Para liberar o acesso de alguém:</b> 1) adicione a pessoa aqui; 2) no Supabase, abra Authentication → Users → Add user → Create new user, use o mesmo e-mail, defina uma senha e marque "Auto Confirm User"; 3) envie o link da ferramenta e a senha para a pessoa.</div>`}
+    </section>
+    <section class="card"><h3>Equipes</h3><p class="muted">Base usada em "Equipes e pessoas" (Uber e Verbas de viagem) para saber a equipe de cada pessoa. Envie a planilha de colaboradores por cliente e área: uma aba por equipe, com as colunas Nome e Setor. Enviar de novo atualiza a base.</p>
+      <p class="small" style="margin:0 0 12px">${Data.equipes.length ? `${Data.equipes.length} pessoas em ${new Set(Data.equipes.map(e => e.equipe)).size} equipes.` : "Nenhuma base importada ainda."}${Object.keys(Data.config.equipe_manual || {}).length ? ` · ${Object.keys(Data.config.equipe_manual).length} indicadas à mão.` : ""}</p>
+      ${dropHTML("equipes", "Arraste a planilha de colaboradores por equipe", "Excel (.xlsx)", "Escolher arquivo", false, false, ".xlsx,.xls")}
     </section>
     <section class="card"><h3>Papéis</h3><dl class="kv">
       <dt>Administrador</dt><dd>Vê e edita tudo, inclusive esta página.</dd>
@@ -2194,6 +2317,7 @@ function arquivosDe(tipo, files){
   else if (tipo === "fatura") receberFatura(files[0]);
   else if (tipo === "uber") importarUber(files);
   else if (tipo === "verbas") importarVerbas(files);
+  else if (tipo === "equipes") importarEquipes(files[0]);
 }
 document.addEventListener("click", async e => {
   const drop = e.target.closest(".drop");
@@ -2267,6 +2391,7 @@ document.addEventListener("change", e => {
   const t = e.target;
   if (t.matches(".drop input[type=file]")) { arquivosDe(t.closest(".drop").dataset.drop, t.files); t.value = ""; return; }
   if (t.dataset.change === "item-nf") return trocarNFItem(t.dataset.id, t.value);
+  if (t.dataset.change === "equipe-manual") return indicarEquipe(t.dataset.nome, t.value);
   if (t.dataset.change === "prev-toggle") { const it = S.previewFatura.itens[+t.dataset.i]; it._off = !t.checked; return rota(); }
 });
 let buscaT;
